@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Test</title></head>
+<body>
+<pre id="out"></pre>
+<script type="module">
+import {
+  welchTTest, mannWhitneyUTest, ksTwoSampleTest, fVarianceTest,
+  bootstrapDiffTest, tCDF, fCDF
+} from './src/store/test_algorithms.ts'
+
+const out = document.getElementById('out')
+function log(msg) { out.textContent += msg + '\n' }
+
+log('======== t分布精度 ========')
+log('tCDF(2, 10) = ' + tCDF(2, 10).toFixed(6) + ' (期望≈0.963304)')
+log('tCDF(0, 10) = ' + tCDF(0, 10).toFixed(6) + ' (期望≈0.5)')
+log('tCDF(-2, 10) = ' + tCDF(-2, 10).toFixed(6) + ' (期望≈0.036696)')
+log('tCDF(3, 20) = ' + tCDF(3, 20).toFixed(6) + ' (期望≈0.996456)')
+
+log('')
+log('======== F分布精度 ========')
+log('fCDF(2, 10, 10) = ' + fCDF(2, 10, 10).toFixed(6) + ' (期望≈0.75488)')
+log('fCDF(1, 10, 10) = ' + fCDF(1, 10, 10).toFixed(6) + ' (期望≈0.5)')
+log('fCDF(3, 5, 8) = ' + fCDF(3, 5, 8).toFixed(6) + ' (期望≈0.9298)')
+
+log('')
+log('======== 测试1: 相同样本 ========')
+const sameA = [1,2,3,4,5,6,7,8,9,10]
+const sameB = [1,2,3,4,5,6,7,8,9,10]
+log('Welch T: p=' + welchTTest(sameA, sameB).pValue.toFixed(4) + ' (期望>0.05)')
+log('Mann-U: p=' + mannWhitneyUTest(sameA, sameB).pValue.toFixed(4) + ' (期望>0.05)')
+log('K-S: p=' + ksTwoSampleTest(sameA, sameB).pValue.toFixed(4) + ' (期望>0.05)')
+log('F: p=' + fVarianceTest(sameA, sameB).pValue.toFixed(4) + ' (期望>0.05)')
+log('Perm: p=' + bootstrapDiffTest(sameA, sameB).pValue.toFixed(4) + ' (期望>0.05)')
+
+log('')
+log('======== 测试2: 显著差异样本 ========')
+const diffA = [10.1,10.5,9.8,10.3,9.9,10.2,10.0,10.4,10.1,9.7,10.3,10.0,9.9,10.2,10.1]
+const diffB = [8.1,8.5,7.8,8.3,7.9,8.2,8.0,8.4,8.1,7.7,8.3,8.0,7.9,8.2,8.1]
+log('Welch T: p=' + welchTTest(diffA, diffB).pValue.toExponential(3) + ' t=' + welchTTest(diffA, diffB).t.toFixed(3) + ' (期望p<0.001)')
+log('Mann-U: p=' + mannWhitneyUTest(diffA, diffB).pValue.toExponential(3) + ' (期望p<0.001)')
+log('K-S: p=' + ksTwoSampleTest(diffA, diffB).pValue.toExponential(3) + ' (期望p<0.001)')
+log('F: p=' + fVarianceTest(diffA, diffB).pValue.toFixed(4) + ' (方差相近，期望>0.05)')
+log('Perm: p=' + bootstrapDiffTest(diffA, diffB).pValue.toExponential(3) + ' (期望<0.001)')
+
+log('')
+log('======== 测试3: 方差极端差异 ========')
+const varA = new Array(20).fill(5)
+const varB = [0,10,0,10,0,10,0,10,0,10,0,10,0,10,0,10,0,10,0,10]
+log('Welch T: p=' + welchTTest(varA, varB).pValue.toFixed(4) + ' (均值相同,期望≈1)')
+log('F: p=' + fVarianceTest(varA, varB).pValue.toExponential(3) + ' (方差差极大,期望<0.001)')
+log('K-S: p=' + ksTwoSampleTest(varA, varB).pValue.toExponential(3) + ' (分布不同,期望<0.001)')
+</script>
+</body>
+</html>

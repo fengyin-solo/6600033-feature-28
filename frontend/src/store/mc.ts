@@ -80,9 +80,9 @@ export const TEST_METHODS: TestMethod[] = [
   },
   {
     id: 'bootstrap_diff',
-    name: 'Bootstrap 均值差重采样检验',
-    shortName: 'Bootstrap',
-    description: '通过有放回重采样估计均值差的分布，计算经验 p 值，无需分布假设',
+    name: '置换检验（Permutation Test）均值差',
+    shortName: '置换检验',
+    description: '通过 Fisher-Yates 洗牌重分组估计均值差的零分布，计算经验 p 值，无分布假设，CI 用 Bootstrap',
     category: '重采样检验',
     assumptions: ['两组样本相互独立']
   }
@@ -166,16 +166,12 @@ export const SCENARIOS: MCScenario[] = [
 ]
 
 function mean(arr: number[]): number {
-  return arr.reduce((a, b) => a + b, 0) / arr.length
+  return arr.reduce((a: number, b: number) => a + b, 0) / arr.length
 }
 
 function variance(arr: number[], ddof = 1): number {
   const m = mean(arr)
-  return arr.reduce((s, x) => s + (x - m) ** 2, 0) / (arr.length - ddof)
-}
-
-function std(arr: number[], ddof = 1): number {
-  return Math.sqrt(variance(arr, ddof))
+  return arr.reduce((s: number, x: number) => s + (x - m) ** 2, 0) / Math.max(1, arr.length - ddof)
 }
 
 function erf(x: number): number {
@@ -192,49 +188,43 @@ function normalCDF(x: number): number {
   return 0.5 * (1 + erf(x / Math.sqrt(2)))
 }
 
-function tCDFApprox(t: number, df: number): number {
-  if (df <= 0) return 0.5
-  const x = df / (df + t * t)
-  const z = 0.5 * (1 - Math.sign(t) * Math.sqrt(1 - x) * hypergeom(0.5, 0.5, df / 2 + 0.5, 1 - x))
-  return t >= 0 ? 1 - z : z
-}
-
-function hypergeom(a: number, b: number, c: number, z: number): number {
-  let sum = 1
-  let term = 1
-  for (let n = 0; n < 100; n++) {
-    term *= (a + n) * (b + n) / ((c + n) * (n + 1)) * z
-    if (Math.abs(term) < 1e-12) break
-    sum += term
-  }
-  return sum
+function lgamma(x: number): number {
+  const g = 7
+  const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7]
+  if (x < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * x)) - lgamma(1 - x)
+  x -= 1
+  let a = c[0]
+  const t = x + g + 0.5
+  for (let i = 1; i < g + 2; i++) a += c[i] / (x + i)
+  return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a)
 }
 
 function betacf(x: number, a: number, b: number): number {
-  const MAXIT = 200
-  const EPS = 3e-7
+  const MAXIT = 1000
+  const EPS = 3e-14
+  const FPMIN = 1e-300
   const qab = a + b
   const qap = a + 1
   const qam = a - 1
   let c = 1
   let d = 1 - qab * x / qap
-  if (Math.abs(d) < EPS) d = EPS
+  if (Math.abs(d) < FPMIN) d = FPMIN
   d = 1 / d
   let h = d
   for (let m = 1; m <= MAXIT; m++) {
     const m2 = 2 * m
     let aa = m * (b - m) * x / ((qam + m2) * (a + m2))
     d = 1 + aa * d
-    if (Math.abs(d) < EPS) d = EPS
+    if (Math.abs(d) < FPMIN) d = FPMIN
     c = 1 + aa / c
-    if (Math.abs(c) < EPS) c = EPS
+    if (Math.abs(c) < FPMIN) c = FPMIN
     d = 1 / d
     h *= d * c
     aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
     d = 1 + aa * d
-    if (Math.abs(d) < EPS) d = EPS
+    if (Math.abs(d) < FPMIN) d = FPMIN
     c = 1 + aa / c
-    if (Math.abs(c) < EPS) c = EPS
+    if (Math.abs(c) < FPMIN) c = FPMIN
     d = 1 / d
     const del = d * c
     h *= del
@@ -250,204 +240,209 @@ function betai(a: number, b: number, x: number): number {
   return x < (a + 1) / (a + b + 2) ? bt * betacf(x, a, b) / a : 1 - bt * betacf(1 - x, b, a) / b
 }
 
-function lgamma(x: number): number {
-  const cof = [76.18009172947146, -86.50532032941677, 24.01409824083091, -1.231739572450155, 0.1208650973866179e-2, -0.5395239384953e-5]
-  let y = x, tmp = x + 5.5
-  tmp -= (x + 0.5) * Math.log(tmp)
-  let ser = 1.000000000190015
-  for (let j = 0; j < 6; j++) ser += cof[j] / ++y
-  return -tmp + Math.log(2.5066282746310005 * ser / x)
+function tCDF(t: number, df: number): number {
+  if (!isFinite(df) || df <= 0) return 0.5
+  if (t === 0) return 0.5
+  if (!isFinite(t)) return t > 0 ? 1 : 0
+  const x = df / (df + t * t)
+  const ib = betai(df / 2, 0.5, x)
+  return Math.max(0, Math.min(1, 0.5 * (1 + Math.sign(t) * (1 - ib))))
 }
 
-function fCDFApprox(f: number, df1: number, df2: number): number {
-  if (f <= 0) return 0
-  const x = (df1 * f) / (df1 * f + df2)
-  return betai(df1 / 2, df2 / 2, x)
-}
-
-function ksCDFApprox(lambda: number): number {
-  if (lambda <= 0) return 0
-  if (lambda >= 10) return 1
-  let sum = 0
-  for (let k = 1; k <= 100; k++) {
-    const term = 2 * Math.pow(-1, k + 1) * Math.exp(-2 * k * k * lambda * lambda)
-    sum += term
-    if (Math.abs(term) < 1e-12) break
+function tInverseCDF(p: number, df: number): number {
+  if (p <= 0) return -Infinity
+  if (p >= 1) return Infinity
+  let lo = -100, hi = 100
+  for (let i = 0; i < 200; i++) {
+    const mid = (lo + hi) / 2
+    if (tCDF(mid, df) < p) lo = mid; else hi = mid
   }
-  return Math.max(0, Math.min(1, sum))
+  return (lo + hi) / 2
+}
+
+function fCDF(f: number, df1: number, df2: number): number {
+  if (!isFinite(f) || f <= 0) return 0
+  const x = (df1 * f) / (df1 * f + df2)
+  return Math.max(0, Math.min(1, betai(df1 / 2, df2 / 2, x)))
+}
+
+function ksTwoSidedP(n: number, D: number): number {
+  if (D <= 0) return 1
+  const lambda = (Math.sqrt(n) + 0.12 + 0.11 / Math.sqrt(n)) * D
+  if (lambda < 0.27) return 1
+  let K = 0
+  for (let k = -100; k <= 100; k++) {
+    if (k === 0) continue
+    K += Math.pow(-1, k + 1) * Math.exp(-2 * k * k * lambda * lambda)
+  }
+  K = 1 - 2 * K
+  return Math.max(0, Math.min(1, 1 - Math.max(0, Math.min(1, K))))
 }
 
 function welchTTest(g1: number[], g2: number[], alpha = 0.05): HypTestResult {
+  const tm = TEST_METHODS.find((m: TestMethod) => m.id === 'welch_t')!
   const n1 = g1.length, n2 = g2.length
   const m1 = mean(g1), m2 = mean(g2)
   const v1 = variance(g1), v2 = variance(g2)
-  const se = Math.sqrt(v1 / n1 + v2 / n2)
+  const se = Math.sqrt(v1 / n1 + v2 / n2) || 1e-300
   const t = (m1 - m2) / se
   const dfNum = (v1 / n1 + v2 / n2) ** 2
-  const dfDen = (v1 / n1) ** 2 / (n1 - 1) + (v2 / n2) ** 2 / (n2 - 1)
-  const df = Math.round(dfNum / dfDen)
-  const pValue = 2 * (1 - tCDFApprox(Math.abs(t), df))
-  const tcrit = Math.abs(df >= 30 ? 1.96 : (df === 1 ? 12.706 : 2 + (1.96 - 2) / 29 * Math.min(29, df - 1)))
+  const dfDen = (v1 / n1) ** 2 / Math.max(1, n1 - 1) + (v2 / n2) ** 2 / Math.max(1, n2 - 1)
+  const df = dfNum / (dfDen || 1)
+  const pValue = 2 * (1 - tCDF(Math.abs(t), df))
+  const tcrit = Math.abs(tInverseCDF(alpha / 2, df))
   const ci: [number, number] = [m1 - m2 - tcrit * se, m1 - m2 + tcrit * se]
-  const sPooled = Math.sqrt(((n1 - 1) * v1 + (n2 - 1) * v2) / (n1 + n2 - 2))
+  const sPooled = Math.sqrt((Math.max(1, n1 - 1) * v1 + Math.max(1, n2 - 1) * v2) / Math.max(2, n1 + n2 - 2)) || 1
   const d = (m1 - m2) / sPooled
   return {
-    testId: 'welch_t',
-    testName: TEST_METHODS.find(m => m.id === 'welch_t')!.name,
-    testType: TEST_METHODS.find(m => m.id === 'welch_t')!.category,
-    statistic: Math.round(t * 1000) / 1000,
-    statisticLabel: 't',
+    testId: 'welch_t', testName: tm.name, testType: tm.category,
+    statistic: Math.round(t * 1000) / 1000, statisticLabel: 't',
     pValue: Math.max(0, Math.min(1, Math.round(pValue * 10000) / 10000)),
-    significant: pValue < alpha,
-    alpha,
-    df,
+    significant: pValue < alpha, alpha, df: Math.round(df * 100) / 100,
     ci: [Math.round(ci[0] * 1000) / 1000, Math.round(ci[1] * 1000) / 1000],
-    effectSize: Math.round(d * 1000) / 1000,
-    effectSizeLabel: "Cohen's d",
+    effectSize: Math.round(d * 1000) / 1000, effectSizeLabel: "Cohen's d",
     conclusion: pValue < alpha ? `拒绝 H₀：两组均值存在显著差异（p < ${alpha}）` : `不拒绝 H₀：未发现两组均值存在显著差异（p ≥ ${alpha}）`,
-    assumptions: TEST_METHODS.find(m => m.id === 'welch_t')!.assumptions
+    assumptions: tm.assumptions
   }
 }
 
 function mannWhitneyUTest(g1: number[], g2: number[], alpha = 0.05): HypTestResult {
+  const tm = TEST_METHODS.find((m: TestMethod) => m.id === 'mann_whitney_u')!
   const combined = [...g1, ...g2]
-  const ranks = new Map<number, number>()
-  const sorted = [...combined].sort((a, b) => a - b)
+  const sorted = [...combined].sort((a: number, b: number) => a - b)
+  const valToRanks = new Map<number, number[]>()
   let i = 0
   while (i < sorted.length) {
     let j = i
     while (j < sorted.length && sorted[j] === sorted[i]) j++
     const avgRank = (i + 1 + j) / 2
-    ranks.set(sorted[i], avgRank)
+    if (!valToRanks.has(sorted[i])) valToRanks.set(sorted[i], [])
+    for (let k = i; k < j; k++) valToRanks.get(sorted[i])!.push(avgRank)
     i = j
   }
-  const r1 = g1.reduce((s, x) => s + (ranks.get(x) || 0), 0)
-  const r2 = g2.reduce((s, x) => s + (ranks.get(x) || 0), 0)
+  const used = new Map<number, number>()
+  function getRank(v: number): number {
+    const list = valToRanks.get(v)!
+    const idx = used.get(v) || 0
+    used.set(v, idx + 1)
+    return list[idx % list.length]
+  }
   const n1 = g1.length, n2 = g2.length
+  const r1 = g1.reduce((s: number, x: number) => s + getRank(x), 0)
   const u1 = r1 - n1 * (n1 + 1) / 2
-  const u2 = r2 - n2 * (n2 + 1) / 2
-  const U = Math.min(u1, u2)
   const mu = n1 * n2 / 2
-  const sigmaU = Math.sqrt(n1 * n2 * (n1 + n2 + 1) / 12)
-  const z = (U - mu + 0.5) / sigmaU
+  let tieSum = 0
+  valToRanks.forEach((list: number[]) => {
+    const t = list.length
+    if (t > 1) tieSum += t * (t * t - 1)
+  })
+  const N = n1 + n2
+  const sigmaU = Math.sqrt((n1 * n2 / 12) * ((N + 1) - (N > 1 ? tieSum / (N * (N - 1)) : 0))) || 1
+  const z = (u1 - mu + (u1 < mu ? 0.5 : u1 > mu ? -0.5 : 0)) / sigmaU
   const pValue = 2 * (1 - normalCDF(Math.abs(z)))
-  const r = Math.abs(z) / Math.sqrt(n1 + n2)
+  const r = Math.abs(z) / Math.sqrt(N || 1)
   return {
-    testId: 'mann_whitney_u',
-    testName: TEST_METHODS.find(m => m.id === 'mann_whitney_u')!.name,
-    testType: TEST_METHODS.find(m => m.id === 'mann_whitney_u')!.category,
-    statistic: Math.round(U * 1000) / 1000,
-    statisticLabel: 'U',
+    testId: 'mann_whitney_u', testName: tm.name, testType: tm.category,
+    statistic: Math.round(u1 * 1000) / 1000, statisticLabel: 'U',
     pValue: Math.max(0, Math.min(1, Math.round(pValue * 10000) / 10000)),
-    significant: pValue < alpha,
-    alpha,
-    effectSize: Math.round(r * 1000) / 1000,
-    effectSizeLabel: "r (秩相关)",
+    significant: pValue < alpha, alpha,
+    effectSize: Math.round(r * 1000) / 1000, effectSizeLabel: "r (秩相关)",
     conclusion: pValue < alpha ? `拒绝 H₀：两组分布位置存在显著差异（p < ${alpha}）` : `不拒绝 H₀：未发现两组分布位置存在显著差异（p ≥ ${alpha}）`,
-    assumptions: TEST_METHODS.find(m => m.id === 'mann_whitney_u')!.assumptions
+    assumptions: tm.assumptions
   }
 }
 
 function ksTwoSampleTest(g1: number[], g2: number[], alpha = 0.05): HypTestResult {
-  const s1 = [...g1].sort((a, b) => a - b)
-  const s2 = [...g2].sort((a, b) => a - b)
+  const tm = TEST_METHODS.find((m: TestMethod) => m.id === 'ks_test')!
+  const s1 = [...g1].sort((a: number, b: number) => a - b)
+  const s2 = [...g2].sort((a: number, b: number) => a - b)
   const n1 = s1.length, n2 = s2.length
   let D = 0
   let i = 0, j = 0
   while (i < n1 && j < n2) {
-    if (s1[i] <= s2[j]) {
-      const edf1 = (i + 1) / n1
-      const edf2 = j / n2
-      D = Math.max(D, Math.abs(edf1 - edf2))
-      i++
-    } else {
-      const edf1 = i / n1
-      const edf2 = (j + 1) / n2
-      D = Math.max(D, Math.abs(edf1 - edf2))
-      j++
-    }
+    if (s1[i] <= s2[j]) { D = Math.max(D, Math.abs((i + 1) / n1 - j / n2)); i++ }
+    else { D = Math.max(D, Math.abs(i / n1 - (j + 1) / n2)); j++ }
   }
   while (i < n1) { D = Math.max(D, Math.abs((i + 1) / n1 - 1)); i++ }
   while (j < n2) { D = Math.max(D, Math.abs(1 - (j + 1) / n2)); j++ }
   const n = (n1 * n2) / (n1 + n2)
-  const lambda = (Math.sqrt(n) + 0.12 + 0.11 / Math.sqrt(n)) * D
-  const pValue = 1 - ksCDFApprox(lambda)
+  const pValue = ksTwoSidedP(n, D)
   return {
-    testId: 'ks_test',
-    testName: TEST_METHODS.find(m => m.id === 'ks_test')!.name,
-    testType: TEST_METHODS.find(m => m.id === 'ks_test')!.category,
-    statistic: Math.round(D * 1000) / 1000,
-    statisticLabel: 'D',
+    testId: 'ks_test', testName: tm.name, testType: tm.category,
+    statistic: Math.round(D * 1000) / 1000, statisticLabel: 'D',
     pValue: Math.max(0, Math.min(1, Math.round(pValue * 10000) / 10000)),
-    significant: pValue < alpha,
-    alpha,
-    effectSize: Math.round(D * 1000) / 1000,
-    effectSizeLabel: 'D (最大偏差)',
+    significant: pValue < alpha, alpha,
+    effectSize: Math.round(D * 1000) / 1000, effectSizeLabel: 'D (最大偏差)',
     conclusion: pValue < alpha ? `拒绝 H₀：两组样本来自不同分布（p < ${alpha}）` : `不拒绝 H₀：未发现两组分布存在显著差异（p ≥ ${alpha}）`,
-    assumptions: TEST_METHODS.find(m => m.id === 'ks_test')!.assumptions
+    assumptions: tm.assumptions
   }
 }
 
 function fVarianceTest(g1: number[], g2: number[], alpha = 0.05): HypTestResult {
-  const v1 = variance(g1), v2 = variance(g2)
+  const tm = TEST_METHODS.find((m: TestMethod) => m.id === 'f_test')!
+  const v1 = Math.max(1e-300, variance(g1))
+  const v2 = Math.max(1e-300, variance(g2))
   const n1 = g1.length, n2 = g2.length
-  const df1 = n1 - 1, df2 = n2 - 1
+  const df1 = Math.max(1, n1 - 1), df2 = Math.max(1, n2 - 1)
   const F = v1 / v2
-  const pUpper = 1 - fCDFApprox(Math.max(F, 1 / F), v1 >= v2 ? df1 : df2, v1 >= v2 ? df2 : df1)
-  const pValue = 2 * pUpper
+  const pUpper = 1 - fCDF(Math.max(F, 1 / F), v1 >= v2 ? df1 : df2, v1 >= v2 ? df2 : df1)
+  const pValue = Math.min(1, Math.max(0, 2 * pUpper))
   const ratio = v1 / v2
   return {
-    testId: 'f_test',
-    testName: TEST_METHODS.find(m => m.id === 'f_test')!.name,
-    testType: TEST_METHODS.find(m => m.id === 'f_test')!.category,
-    statistic: Math.round(F * 1000) / 1000,
+    testId: 'f_test', testName: tm.name, testType: tm.category,
+    statistic: isFinite(F) ? Math.round(F * 1000) / 1000 : 9999,
     statisticLabel: 'F',
     pValue: Math.max(0, Math.min(1, Math.round(pValue * 10000) / 10000)),
-    significant: pValue < alpha,
-    alpha,
-    df: undefined,
-    effectSize: Math.round(ratio * 1000) / 1000,
+    significant: pValue < alpha, alpha,
+    effectSize: isFinite(ratio) ? Math.round(ratio * 1000) / 1000 : 9999,
     effectSizeLabel: '方差比 (s1²/s2²)',
     conclusion: pValue < alpha ? `拒绝 H₀：两组方差存在显著差异（p < ${alpha}）` : `不拒绝 H₀：未发现两组方差存在显著差异（p ≥ ${alpha}）`,
-    assumptions: TEST_METHODS.find(m => m.id === 'f_test')!.assumptions
+    assumptions: tm.assumptions
   }
 }
 
-function bootstrapDiffTest(g1: number[], g2: number[], alpha = 0.05, nBoot = 5000): HypTestResult {
+function bootstrapDiffTest(g1: number[], g2: number[], alpha = 0.05, nPerm = 5000): HypTestResult {
+  const tm = TEST_METHODS.find((m: TestMethod) => m.id === 'bootstrap_diff')!
+  const n1 = g1.length, n2 = g2.length
   const m1 = mean(g1), m2 = mean(g2)
   const observedDiff = m1 - m2
-  const n1 = g1.length, n2 = g2.length
-  const combined = [...g1.map(x => x - m1 + (m1 + m2) / 2), ...g2.map(x => x - m2 + (m1 + m2) / 2)]
+  const observedAbs = Math.abs(observedDiff)
+  const combined = [...g1, ...g2]
   let extremeCount = 0
-  const bootDiffs: number[] = []
-  for (let b = 0; b < nBoot; b++) {
-    const s1: number[] = [], s2: number[] = []
-    for (let k = 0; k < n1; k++) s1.push(combined[Math.floor(Math.random() * combined.length)])
-    for (let k = 0; k < n2; k++) s2.push(combined[Math.floor(Math.random() * combined.length)])
-    const d = mean(s1) - mean(s2)
-    bootDiffs.push(d)
-    if (Math.abs(d) >= Math.abs(observedDiff)) extremeCount++
+  for (let p = 0; p < nPerm; p++) {
+    const arr = [...combined]
+    for (let k = arr.length - 1; k > 0; k--) {
+      const j = Math.floor(Math.random() * (k + 1));
+      [arr[k], arr[j]] = [arr[j], arr[k]]
+    }
+    const pm1 = mean(arr.slice(0, n1))
+    const pm2 = mean(arr.slice(n1))
+    if (Math.abs(pm1 - pm2) >= observedAbs) extremeCount++
   }
-  const pValue = extremeCount / nBoot
-  bootDiffs.sort((a, b) => a - b)
-  const ciLow = bootDiffs[Math.floor(nBoot * alpha / 2)]
-  const ciHigh = bootDiffs[Math.floor(nBoot * (1 - alpha / 2))]
-  const sPooled = Math.sqrt(((n1 - 1) * variance(g1) + (n2 - 1) * variance(g2)) / (n1 + n2 - 2))
+  const pValue = (extremeCount + 1) / (nPerm + 1)
+  const bootDiffs: number[] = []
+  for (let b = 0; b < 2000; b++) {
+    const s1: number[] = [], s2: number[] = []
+    for (let k = 0; k < n1; k++) s1.push(g1[Math.floor(Math.random() * n1)])
+    for (let k = 0; k < n2; k++) s2.push(g2[Math.floor(Math.random() * n2)])
+    bootDiffs.push(mean(s1) - mean(s2))
+  }
+  bootDiffs.sort((a: number, b: number) => a - b)
+  const ci: [number, number] = [
+    Math.round(bootDiffs[Math.floor(bootDiffs.length * alpha / 2)] * 1000) / 1000,
+    Math.round(bootDiffs[Math.floor(bootDiffs.length * (1 - alpha / 2))] * 1000) / 1000
+  ]
+  const v1 = variance(g1), v2 = variance(g2)
+  const sPooled = Math.sqrt((Math.max(1, n1 - 1) * v1 + Math.max(1, n2 - 1) * v2) / Math.max(2, n1 + n2 - 2)) || 1
   const d = observedDiff / sPooled
   return {
-    testId: 'bootstrap_diff',
-    testName: TEST_METHODS.find(m => m.id === 'bootstrap_diff')!.name,
-    testType: TEST_METHODS.find(m => m.id === 'bootstrap_diff')!.category,
-    statistic: Math.round(observedDiff * 1000) / 1000,
-    statisticLabel: 'Δ均值',
+    testId: 'bootstrap_diff', testName: tm.name, testType: tm.category,
+    statistic: Math.round(observedDiff * 1000) / 1000, statisticLabel: 'Δ均值',
     pValue: Math.max(0, Math.min(1, Math.round(pValue * 10000) / 10000)),
-    significant: pValue < alpha,
-    alpha,
-    ci: [Math.round((observedDiff + ciLow) * 1000) / 1000, Math.round((observedDiff + ciHigh) * 1000) / 1000],
-    effectSize: Math.round(d * 1000) / 1000,
-    effectSizeLabel: "Cohen's d (近似)",
-    conclusion: pValue < alpha ? `拒绝 H₀：重采样经验 p 值表明均值差显著（p < ${alpha}）` : `不拒绝 H₀：重采样未发现均值差显著（p ≥ ${alpha}）`,
-    assumptions: TEST_METHODS.find(m => m.id === 'bootstrap_diff')!.assumptions
+    significant: pValue < alpha, alpha, ci,
+    effectSize: Math.round(d * 1000) / 1000, effectSizeLabel: "Cohen's d (近似)",
+    conclusion: pValue < alpha ? `拒绝 H₀：置换检验经验 p 值表明均值差显著（p < ${alpha}）` : `不拒绝 H₀：置换检验未发现均值差显著（p ≥ ${alpha}）`,
+    assumptions: tm.assumptions
   }
 }
 
@@ -497,6 +492,8 @@ export const useMCStore = defineStore('mc', () => {
 
   function setScenario(s: MCScenario) { currentScenario.value = s; result.value = null }
 
+  function clearTests() { testResults.value = [] }
+
   const convergenceData = computed(() => {
     if (!result.value) return [] as [number, number][]
     return result.value.convergence.slice(0, 200).map((v: number, i: number): [number, number] => [i, Math.round(v * 100000) / 100000])
@@ -532,6 +529,6 @@ export const useMCStore = defineStore('mc', () => {
   return {
     currentScenario, iterations, result, testResults, selectedTestIds,
     isRunning, isTestRunning, convergenceData, histogramData, comparisonSummary,
-    runSimulation, toggleTest, runSelectedTests, setScenario
+    runSimulation, toggleTest, runSelectedTests, setScenario, clearTests
   }
 })

@@ -294,7 +294,7 @@ function quickFill() {
 }
 
 function clearTests() {
-  store.testResults.length = 0
+  store.clearTests()
 }
 
 onMounted(() => {
